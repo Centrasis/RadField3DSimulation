@@ -275,6 +275,15 @@ void RadiationSimulation::Geant4::MaterialSolver::init_custom_materials()
 	CArm_AlPolymer->AddMaterial(nist->FindOrBuildMaterial("G4_Al"), 0.78);
 	CArm_AlPolymer->AddMaterial(nist->FindOrBuildMaterial("G4_POLYCARBONATE"), 0.22);
 	MaterialSolver::custom_materials["CArm_AlPolymer"] = CArm_AlPolymer;
+	// the same aluminium (0.40 g/cm3 smeared) with more polymer cover and filling
+	G4Material* CArm_AlPolymer_PC45 = new G4Material("CArm_AlPolymer_PC45", 0.85 * g / cm3, 2);
+	CArm_AlPolymer_PC45->AddMaterial(nist->FindOrBuildMaterial("G4_Al"), 0.40 / 0.85);
+	CArm_AlPolymer_PC45->AddMaterial(nist->FindOrBuildMaterial("G4_POLYCARBONATE"), 0.45 / 0.85);
+	MaterialSolver::custom_materials["CArm_AlPolymer_PC45"] = CArm_AlPolymer_PC45;
+	G4Material* CArm_AlPolymer_PC100 = new G4Material("CArm_AlPolymer_PC100", 1.40 * g / cm3, 2);
+	CArm_AlPolymer_PC100->AddMaterial(nist->FindOrBuildMaterial("G4_Al"), 0.40 / 1.40);
+	CArm_AlPolymer_PC100->AddMaterial(nist->FindOrBuildMaterial("G4_POLYCARBONATE"), 1.00 / 1.40);
+	MaterialSolver::custom_materials["CArm_AlPolymer_PC100"] = CArm_AlPolymer_PC100;
 }
 
 G4Material* MaterialSolver::get_material(const G4String& name)

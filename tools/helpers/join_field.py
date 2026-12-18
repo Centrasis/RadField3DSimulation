@@ -88,32 +88,54 @@ def _scratch_channel(counts, voxel_dims):
     return CartesianRadiationField(vec3(*size), vec3(*voxel_dims)).add_channel("vmf_scratch")
 
 
+_merge_checked = False
+
+
+def _require_runnalls_merge() -> None:
+    """Raises if the installed ``VMFMixtureVoxel.merge`` is not Runnalls' rule. Older radfiled3d builds merge the two
+    lobes with the smallest angle between them, which would fuse the narrow beam lobe with any scatter lobe near the
+    ray in every lit voxel. Probe: a narrow lobe, a wide lobe 10 degrees beside it and a wide lobe across, reduced to
+    2; Runnalls merges the two wide lobes, the smallest angle the narrow one with its neighbour."""
+    global _merge_checked
+    if _merge_checked:
+        return
+    channel = _scratch_channel((1, 1, 1), np.ones(3))
+    channel.add_vmf_layer("probe", 3, "")
+    channel.add_vmf_layer("out", 2, "")
+    probe = channel.get_voxel_flat("probe", 0)
+    near = [np.sin(np.radians(10.0)), np.cos(np.radians(10.0)), 0.0]
+    for k, (w, mean, kappa) in enumerate(((0.5, [0.0, 1.0, 0.0], 1.0e4), (0.3, near, 3.0), (0.2, [1.0, 0.0, 0.0], 3.0))):
+        probe.set_lobe(k, w, mean, kappa)
+    out = channel.get_voxel_flat("out", 0)
+    VMFMixtureVoxel.merge(probe, 1.0, probe, 0.0, out)
+    if not np.isclose(np.asarray(channel.get_layer_as_ndarray("out"))[0, 0, 0, :, 4], 1.0e4, rtol=1e-3).any():
+        raise RuntimeError("the installed radfiled3d merges vMF lobes by the smallest angle, not by Runnalls' rule; the "
+                           "beam lobe would be fused with nearby scatter lobes. Use a radfiled3d build with the Runnalls "
+                           "merge (e.g. PYTHONPATH=<dataset>/pylib).")
+    _merge_checked = True
+
+
 def _add_beam_lobes(scatter_channel, scatter_layer: str, flat_beam: np.ndarray, flat_scatter: np.ndarray,
                     counts, voxel_dims: np.ndarray, focal_spot: np.ndarray, dst_channel, unit: str,
-                    scatter_lobes: int) -> None:
-    """Fills the ``VMF_LAYER`` of ``dst_channel`` (``scatter_lobes + 1`` slots): per voxel, the scatter mixture of
-    ``scatter_channel``/``scatter_layer``, reduced to ``scatter_lobes`` lobes if it has more (``VMFMixtureVoxel.merge``
-    merges the two lobes with the smallest angle between them, repeatedly), merged with one narrow lobe for the direct
-    beam from the focal spot through the voxel centre, each weighted by its share of the voxel flux. Sorted by weight."""
+                    slots: int) -> None:
+    """Fills the ``VMF_LAYER`` of ``dst_channel`` (``slots`` slots): per voxel, the scatter mixture of
+    ``scatter_channel``/``scatter_layer`` and one narrow lobe for the direct beam from the focal spot through the voxel
+    centre, each weighted by its share of the voxel flux, reduced together to ``slots`` lobes by
+    ``VMFMixtureVoxel.merge`` (Runnalls' rule: the pair whose merge changes the mixture least, repeatedly). Which lobes
+    are merged therefore follows the beam-to-scatter flux ratio: where the beam carries a real share it keeps its own
+    lobe and two scatter lobes are merged; where it carries little or nothing (outside the beam) it is absorbed and all
+    slots hold scatter lobes. Sorted by weight."""
+    _require_runnalls_merge()
     lit = np.flatnonzero(flat_beam + flat_scatter > 0)
     means, kappas = _voxel_geometry(counts, voxel_dims, lit, focal_spot)
     one_voxel = CartesianRadiationField(vec3(*voxel_dims), vec3(*voxel_dims)).add_channel("beam")
     one_voxel.add_vmf_layer(VMF_LAYER, 1, unit)
     beam_mixture = one_voxel.get_voxel_flat(VMF_LAYER, 0)
-    source_lobes = scatter_channel.get_voxel_flat(scatter_layer, 0).get_lobes()
-    if source_lobes > scatter_lobes:
-        reduced_channel = _scratch_channel(counts, voxel_dims)
-        reduced_channel.add_vmf_layer("reduced", scatter_lobes, unit)
-    dst_channel.add_vmf_layer(VMF_LAYER, scatter_lobes + 1, unit)
+    dst_channel.add_vmf_layer(VMF_LAYER, slots, unit)
     for i, mean, kappa in zip(lit, means, kappas):
         i = int(i)
-        scatter_mixture = scatter_channel.get_voxel_flat(scatter_layer, i)
-        if source_lobes > scatter_lobes:
-            reduced = reduced_channel.get_voxel_flat("reduced", i)
-            VMFMixtureVoxel.merge(scatter_mixture, 1.0, scatter_mixture, 0.0, reduced)
-            scatter_mixture = reduced
         beam_mixture.set_lobe(0, 1.0, mean.tolist(), float(kappa))
-        VMFMixtureVoxel.merge(scatter_mixture, float(flat_scatter[i]), beam_mixture, float(flat_beam[i]), dst_channel.get_voxel_flat(VMF_LAYER, i))
+        VMFMixtureVoxel.merge(scatter_channel.get_voxel_flat(scatter_layer, i), float(flat_scatter[i]), beam_mixture, float(flat_beam[i]), dst_channel.get_voxel_flat(VMF_LAYER, i))
     joined = dst_channel.get_layer_as_ndarray(VMF_LAYER)
     joined[...] = _sort_lobes(np.array(joined, dtype=np.float64)).astype(joined.dtype)
 
@@ -148,8 +170,9 @@ def join_rf3_file(
     ``"beam_lobe"`` adds a lobe for the direct beam, pointing from the tube's focal spot through each voxel
     (``beam_lobe_kappa`` wide), and merges it with the scatter lobes by ``VMFMixtureVoxel.merge``, each weighted by its
     share of the voxel flux. The joined layer has one lobe more, so no lobes are merged into each other;
-    ``"beam_lobe_merged"`` does the same but first reduces the scatter lobes by one (merging the two with the smallest
-    angle between them), so the joined layer keeps the scatter layer's lobe count and the beam lobe stays intact;
+    ``"beam_lobe_merged"`` keeps the scatter layer's lobe count: the scatter lobes and the beam lobe, weighted by their
+    flux shares, are reduced together by Runnalls' rule, so a voxel with a real beam share keeps its beam lobe and merges
+    two scatter lobes, while a voxel with little or no direct beam keeps all its scatter lobes;
     ``"scatter_only"`` keeps the scatter lobes unchanged, so they describe only the scattered part.
 
     :param path: File path to the stored radiation field.
@@ -229,15 +252,13 @@ def join_rf3_file(
             dst.add_vmf_layer(VMF_LAYER, n_lobes, unit)
             dst.get_layer_as_ndarray(VMF_LAYER)[...] = scatter_lobes
         else:
-            scatter_slots = n_lobes - 1 if vmf_join_mode == "beam_lobe_merged" else n_lobes
-            if scatter_slots < 1:
-                raise ValueError(f"{path}: '{vmf_join_mode}' needs at least 2 scatter lobes, the field has {n_lobes}")
+            slots = n_lobes if vmf_join_mode == "beam_lobe_merged" else n_lobes + 1
             origin = FieldStore.load_metadata(path).simulation.tube.radiation_origin
             counts = (vc.x, vc.y, vc.z)
             _add_beam_lobes(
                 scatter, VMF_LAYER,
                 beam_flux.reshape(counts).ravel(order="F"), scatter_flux.reshape(counts).ravel(order="F"),
-                counts, np.array([vd.x, vd.y, vd.z]), np.array([origin.x, origin.y, origin.z]), dst, unit, scatter_slots,
+                counts, np.array([vd.x, vd.y, vd.z]), np.array([origin.x, origin.y, origin.z]), dst, unit, slots,
             )
         dst.set_statistical_error(VMF_LAYER, scatter.get_statistical_error(VMF_LAYER))
         handled.add(VMF_LAYER)
@@ -266,8 +287,8 @@ def reduce_joined_vmf_lobes(path: str, lobes: int, channel: str = "radiation") -
     ``lobes`` slots, giving the same result as joining with ``"beam_lobe_merged"`` would have.
 
     The beam lobe of each voxel is recognized by its concentration (``beam_lobe_kappa``) and direction (from the focal
-    spot through the voxel centre) and kept; the other lobes are reduced to ``lobes - 1`` by ``VMFMixtureVoxel.merge``
-    and merged back with the beam lobe by their weights. The field is replaced through a temporary file.
+    spot through the voxel centre) and rewritten as the join writes it; it and the other lobes, by their weights, are
+    reduced together to ``lobes`` by ``VMFMixtureVoxel.merge``. The field is replaced through a temporary file.
 
     :return: False if the layer has no more than ``lobes`` slots already (nothing done), True otherwise.
     """
@@ -324,7 +345,7 @@ def reduce_joined_vmf_lobes(path: str, lobes: int, channel: str = "radiation") -
 
     def fill(dst):
         # the beam lobes carry exactly the beam's flux share, so these weights reproduce the original join
-        _add_beam_lobes(scratch, "scatter", beam_weight_flat, scatter_weight, counts, voxel_dims, focal_spot, dst, unit, lobes - 1)
+        _add_beam_lobes(scratch, "scatter", beam_weight_flat, scatter_weight, counts, voxel_dims, focal_spot, dst, unit, lobes)
     _replace_vmf_layer(path, field, metadata, channel, fill)
     return True
 
@@ -349,7 +370,7 @@ def _replace_vmf_layer(path: str, field, metadata, channel: str, fill) -> None:
 
 def reduce_scatter_vmf_lobes(path: str, lobes: int, channel: str = "scatter_field") -> bool:
     """Reduces a ``vmf_lobes`` layer holding scatter lobes only (a field whose channels were not joined) to ``lobes``
-    slots: per voxel ``VMFMixtureVoxel.merge`` merges the two lobes with the smallest angle between them until
+    slots: per voxel ``VMFMixtureVoxel.merge`` merges the pair whose merge changes the mixture least (Runnalls) until
     ``lobes`` are left; sorted by weight. The field is replaced through a temporary file.
 
     :return: False if the layer has no more than ``lobes`` slots already (nothing done), True otherwise.

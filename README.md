@@ -14,6 +14,7 @@ The validation dataset (measured and simulated) is available here:
 - [Generating Datasets](#generating-datasets)
   - [Directly using RadField3D](#directly-using-radfield3d)
     - [Source angles](#source-angles)
+    - [Heel effect](#heel-effect)
     - [Geometry world description file](#geometry-world-description-file)
   - [Using the DatasetGenerator](#using-the-datasetgenerator)
     - [Example of a dataset definition file](#example-of-a-dataset-definition-file)
@@ -75,6 +76,7 @@ The parameters are the following:
 - *source-phi*: The rotation in degree inside the horizontal plane (about Y), see [Source angles](#source-angles).
 - *source-theta*: The tilt in degree about X that follows it, see [Source angles](#source-angles).
 - *source-psi*: The turn in degree of the C-arm structure (meshes of Type `CArm`) about the beam axis. The beam and its field do not change. Default: 0.
+- *source-heel*: `'x y'`, a linear intensity gradient across a `rectangle` field, e.g. the anode heel effect; x and y set both its strength and its orientation in the field, see [Heel effect](#heel-effect). Written as metadata `xray_tube_heel_gradient` when set. Default: `'0 0'` (uniform field).
 - *source-distance*: Radius of the roation sphere in meter (Equals the distance of the source from the center of the scene).
 - *world-dim*: Dimensions of the World in meter provided as a string looking like this: "x y z". The used source can be located outside this tracking volume.
 - *particles*: Maximum count of particles (photons) to track.
@@ -114,6 +116,29 @@ The collimated field is oriented like on a C-arm: the source frame is a turn of 
 *ψ* turns only the C-arm's own structure about the beam, right-handed about d. It is the extra degree of freedom of a real C-arm (e.g. the C swung from the head end to the side): the primary beam, the collimator, the image detector and the tube housing stay where φ and θ put them, but the arm's mass moves and with it the scatter it adds to the field. It is stored as `c_arm_psi_deg`, so a model trained on these fields needs it as an input next to φ and θ.
 
 The DatasetGenerator samples beam directions uniformly on the sphere: within a `source_angle_phi` range, φ takes the density |cos φ| (the area element of this parametrisation is |cos φ| dφ dθ), and θ stays uniform in its range. Uniform φ would crowd the beams at the poles of the parametrisation, ±X: lateral beams about 2× denser than uniform, beams in the YZ plane about 0.65×. Datasets generated before 2026-11-11 were sampled that way.
+
+#### Heel effect
+`--source-heel 'x y'` tilts the intensity of a `rectangle` field linearly. It acts in the source frame of [Source angles](#source-angles):
+x along the field's x side (its first size value, always horizontal) and y along its y side. A point of the field at fractions
+u, v ∈ [−½, ½] of the field's x and y size from its centre gets the relative intensity
+
+    I(u, v) = 1 + 2·(u·x + v·y)
+
+so the two x edges get 1 ± x and the two y edges 1 ± y; the mean over the field stays 1. The vector (x, y) is the direction in
+which the intensity rises, i.e. towards the cathode side, and its length is the strength:
+
+| Orientation of the anode–cathode axis | `--source-heel` | Base pose (φ = 0°, θ = 90°) |
+|---|---|---|
+| along the field's y side, cathode at +y | `'0 0.15'` | cathode towards the head, ±15 % (30 % end to end) |
+| along y, cathode at −y | `'0 -0.15'` | cathode towards the feet |
+| along the field's x side, cathode at +x | `'0.15 0'` | across the table |
+| at an angle α from the x side, strength h | `'h·cos α  h·sin α'` | exact for square fields; on a rectangle each side keeps its own 1 ± value |
+
+The corners reach 1 ± (|x| + |y|), so `|x| + |y| < 1` is required. Only the intensity is tilted; the spectrum stays the same
+everywhere in the field (the real heel effect also hardens the beam on the anode side). The source frame does not roll with ψ,
+because ψ turns only the `CArm` meshes. To model a tube that turns with the arm, turn the vector yourself: for an anode–cathode
+axis along y at ψ = 0°, use `'0 h'` at ψ = 0° and `'h 0'` or `'-h 0'` at ψ = ±90°, in general `(−h·sin ψ, h·cos ψ)` up to the
+sense of ψ on your device. The dataset generator does not sample the heel; generated fields have a uniform field.
 
 #### Example commandline
 ``./RadField3D --out test.rf3 --max-energy 1.5e+4 --source-phi 0 --source-theta 0 --source-distance 2 --world-dim "1 1 1" --particles 1e+7 --voxel-dim 0.02 --geom <a-geom-file> --spectrum <spectrum.csv>``
@@ -176,7 +201,7 @@ With `mesh_name` and `child_name_name` name being the name of the mesh as export
 Three types are reserved for meshes on the C-arm and are turned with the beam for every field. Model them in the base pose: tube under the table, beam pointing up along +Y, which is `phi = 0°`, `theta = 90°`.
 - **`"ImageDetector"`** is modelled relative to the isocentre, e.g. a detector plate above the table. It keeps its distance to the isocentre, stays opposite the tube and faces the beam. With `"IsocenterDistance": { "Min": 0.45, "Max": 0.62 }` its distance follows the collimation instead: its entrance face moves as far out as the beam still fits on it, within these limits (metres). Small fields leave the plate partly unlit at `Max`; keep the collimation small enough that the beam fits at `Min`.
 - **`"XRayTube"`** is modelled around the focal spot placed at the origin, e.g. a tube housing or collimator. It moves with the focal spot.
-- **`"CArm"`** is the arm itself (the C, its rail and covers), modelled relative to the isocentre like the image detector, e.g. with its back towards the head end. It turns with φ and θ about the isocentre and in addition by ψ about the beam axis; it is never fitted to the beam. Draw it in the base pose with the isocentre at the origin: the C lies in the YZ plane around the patient's head end (+Z), its ends under the tube (−Y) and behind the image detector (+Y), and nothing of it in the primary beam. Give it a material that stands in for its structure, e.g. `CArm_AlPolymer`. `python tools/add_carm_mesh.py <geometry.obj>` appends such an arm to a geometry and its `.desc` (defaults: Siemens Artis Q with 78.5 cm focus–isocentre distance, C-arm depth 94 cm).
+- **`"CArm"`** is the arm itself (the C, its rail and covers), modelled relative to the isocentre like the image detector, e.g. with its back towards the head end. It turns with φ and θ about the isocentre and in addition by ψ about the beam axis; it is never fitted to the beam. Draw it in the base pose with the isocentre at the origin: the C lies in the YZ plane around the patient's head end (+Z), its ends under the tube (−Y) and behind the image detector (+Y), and nothing of it in the primary beam. Give it a material that stands in for its structure, e.g. `CArm_AlPolymer`. `python tools/add_carm_mesh.py <geometry.obj>` appends such an arm to a geometry and its `.desc` (defaults: Siemens Artis Q with 78.5 cm focus–isocentre distance, C-arm depth 94 cm; `--arc-centre` moves the arc's centre behind the beam axis for a C whose back reaches further out than its depth).
 
   A real C-arm cannot take a pose in which it runs into the table, the patient or the room, and Geant4 cannot transport through overlapping volumes. RadField3D therefore checks the placed arm against all other volumes before simulating; if they overlap it writes no field and exits with code 3, and the DatasetGenerator drops that sample. The analytical simulator does not check this.
 
@@ -385,6 +410,8 @@ Additionally, ``MaterialSolver::init_custom_materials()`` from [``G4SceneConstru
 | CsI (Cesium Iodide) | 50% Cs, 50% I ([source](https://apc.u-paris.fr/~franco/g4doxy4.10/html/class_materials.html)); ρ = 4.51 g/cm^3|
 | PU_foam (Polyurethan foam) | 48% C, 36% H, 10% O, 6% N ; ρ = 0.05 g/cm^3 |
 | CArm_AlPolymer | 78% G4_Al, 22% G4_POLYCARBONATE (by mass) ; ρ = 0.51 g/cm^3: a hollow aluminium box section (~10 × 20 cm, 5 mm walls) under ~3 mm polycarbonate covers, smeared over a solid C-arm mesh |
+| CArm_AlPolymer_PC45 | the aluminium of CArm_AlPolymer (0.40 g/cm^3) with 0.45 g/cm^3 G4_POLYCARBONATE; ρ = 0.85 g/cm^3: a plastic-rich arm |
+| CArm_AlPolymer_PC100 | the aluminium of CArm_AlPolymer (0.40 g/cm^3) with 1.00 g/cm^3 G4_POLYCARBONATE; ρ = 1.40 g/cm^3: an upper bound for the plastic |
 ## Viewing and Exploring Datasets
 For viewing the results of the simulation and analyzing whole datasets, we provide the so called `RadFiled3DExplorer`. That little python program offers a GUI to view radiation fields generated with our simulation software. You find the project [here](https://github.com/Centrasis/RadFiled3DExplorer).
 

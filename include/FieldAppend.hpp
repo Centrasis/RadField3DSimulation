@@ -20,7 +20,8 @@ namespace RadiationSimulation {
 	* fit the stored type, an unknown layer, or a mismatching grid, layer layout or simulation setup raise an exception and
 	* leave the file untouched. If the file does not exist, `field` is stored as it is.
 	*
-	* The file is locked while it is updated and replaced atomically through a temporary file next to it.
+	* The file is replaced atomically through a temporary file next to it. It is not locked: only one process may append
+	* to a file at a time (by default each process writes its own field).
 	* @param field The field to append, normalized per primary particle.
 	* @param metadata The metadata of `field`.
 	* @param file The field file to append to.

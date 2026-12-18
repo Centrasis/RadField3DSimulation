@@ -91,6 +91,9 @@ void store_radiation_field(std::shared_ptr<radfiled3d::IRadiationField> field, f
 	if (field_shape == radfiled3d::typing::FieldShape::Rectangle) {
 		field_dims_or_angles = dynamic_cast<const RadiationSimulation::RectangleSourceShape*>(actual_field_shape)->getFieldSizeMeters();
 		metadata->add_dynamic_metadata<glm::vec2>("xray_tube_field_rect_dimensions_m", field_dims_or_angles);
+		const glm::vec2 heel = dynamic_cast<const RadiationSimulation::RectangleSourceShape*>(actual_field_shape)->getHeel();
+		if (heel != glm::vec2(0.f))
+			metadata->add_dynamic_metadata<glm::vec2>("xray_tube_heel_gradient", heel);
 	}
 	metadata->add_dynamic_metadata<uint8_t>(RadiationSimulation::RadiationSource::SOURCE_FRAME_KEY, RadiationSimulation::RadiationSource::SOURCE_FRAME_CARM);
 	metadata->add_dynamic_metadata<float>(RadiationSimulation::RadiationSource::C_ARM_PSI_KEY, glm::degrees(source->getCArmPsi()));
@@ -127,6 +130,7 @@ try {
 	float source_distance = 1.f;
 	radfiled3d::typing::FieldShape field_shape;
 	glm::vec3 source_opening_angle = glm::vec3(20.f);
+	glm::vec2 source_heel = glm::vec2(0.f);
 	glm::vec3 world_dim = glm::vec3(1.f);
 #ifdef WITH_GEANT4_UIVIS
 	bool show_gui = false;
@@ -159,6 +163,7 @@ try {
 		G4cout << "  --max-energy: Maximum Energy of the X-Raytube in eV to expect" << G4endl;
 		G4cout << "  --source-phi: Y-Rotation of the X-Raytube in deg" << G4endl;
 		G4cout << "  --source-theta:  Z-Rotation of the X-Raytube in deg" << G4endl;
+		G4cout << "  --source-heel: 'x y' linear intensity gradient across a rectangle field in the tube frame (x: across, y: along the field's second size), relative intensity 1 +- value at the edges, e.g. '0 0.15' for a 30 % heel effect along y. Default: '0 0'" << G4endl;
 		G4cout << "  --source-psi: Turn of the C-arm (meshes of Type CArm) about the beam axis in deg; beam and field stay. Default: 0" << G4endl;
 		G4cout << "  --particles: Maximum number of particles to process" << G4endl;
 		G4cout << "  --voxel-dim: Voxel dimensions in m" << G4endl;
@@ -339,6 +344,14 @@ try {
 			}
 			continue;
 		}
+		if (arg == "--source-heel") {
+			std::stringstream ssin(value);
+			if (!(ssin >> source_heel.x >> source_heel.y)) {
+				G4cerr << "Invalid argument for source heel: " << value << G4endl;
+				return -1;
+			}
+			continue;
+		}
 		if (arg == "--source-psi") {
 			try {
 				source_angle_psi = std::stof(value);
@@ -498,7 +511,7 @@ try {
 		field_shape = radfiled3d::typing::FieldShape::Cone;
 		G4cout << "Using source opening angle: " << source_opening_angle.x << "°" << G4endl;
 	} else if (source_shape == "rectangle") {
-		shape = std::make_unique<RectangleSourceShape>(glm::vec2(source_opening_angle.x, source_opening_angle.y), source_distance);
+		shape = std::make_unique<RectangleSourceShape>(glm::vec2(source_opening_angle.x, source_opening_angle.y), source_distance, source_heel);
 		field_shape = radfiled3d::typing::FieldShape::Rectangle;
 		G4cout << "Using source rectangular dimensions: " << source_opening_angle.x << "m x " << source_opening_angle.y << "m" << G4endl;
 	} else if (source_shape == "ellipsoid") {

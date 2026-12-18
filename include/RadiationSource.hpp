@@ -71,13 +71,15 @@ namespace RadiationSimulation {
 	protected:
 		glm::vec2 size; ///< Size of the rectangle.
 		float distance; ///< Distance from the source.
+		glm::vec2 heel; ///< Linear intensity gradient: relative intensity 1 + heel.x at the +x edge and 1 - heel.x at the -x edge, same for y.
 	public:
 		/**
 		 * @brief Constructor for RectangleSourceShape.
 		 * @param size Size of the rectangle at the specified distance.
 		 * @param distance Distance from the source at which the rectangle size shouldbe fulfilled, must be positive.
+		 * @param heel Optional linear intensity gradient across the field (e.g. the anode heel effect), see RectangleSourceShape::heel; |heel.x| + |heel.y| < 1.
 		 */
-		RectangleSourceShape(const glm::vec2& size, float distance);
+		RectangleSourceShape(const glm::vec2& size, float distance, const glm::vec2& heel = glm::vec2(0.f));
 
 		/**
 		 * @brief Draws a ray direction within the rectangle.
@@ -89,6 +91,8 @@ namespace RadiationSimulation {
 		virtual glm::vec2 getHalfTangents() const override { return this->size / (2.f * this->distance); }
 
 		glm::vec2 getFieldSizeMeters() const { return this->size; }
+
+		glm::vec2 getHeel() const { return this->heel; }
 	};
 
 	/**

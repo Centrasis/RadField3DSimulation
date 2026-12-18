@@ -1,6 +1,5 @@
 #include "FieldAppend.hpp"
 #include <radfiled3d/storage/radiation_field_store.hpp>
-#include <radfiled3d/helpers/file_lock.hpp>
 #include <radfiled3d/voxel.hpp>
 #include <radfiled3d/voxel_grid.hpp>
 #include <algorithm>
@@ -151,8 +150,6 @@ namespace {
 
 void RadiationSimulation::append_radiation_field(std::shared_ptr<radfiled3d::CartesianRadiationField> field, std::shared_ptr<radfiled3d::storage::v1::RadiationFieldMetadata> metadata, const std::string& file)
 {
-	radfiled3d::FileLock lock(file);
-
 	if (!fs::exists(file)) {
 		store_radiation_field_atomically(field, metadata, file);
 		return;

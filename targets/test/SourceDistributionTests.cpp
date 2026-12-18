@@ -495,3 +495,25 @@ TEST(SourceShapes, HalfTangentsGiveTheBeamHalfSizeAtUnitDistance) {
 	EXPECT_NEAR(ellipse.x, std::tan(glm::radians(10.f)), 1e-6f);
 	EXPECT_NEAR(ellipse.y, std::tan(glm::radians(20.f)), 1e-6f);
 }
+
+TEST(RectangleShape, HeelGradientTiltsTheIntensityLinearly) {
+	// a field small against its distance, so the cos³ term is ~1: with weight 1 + 2 v h, v in [-0.5, 0.5], the share
+	// on the positive half is 1/2 + h/4 and the quarter at either edge carries (1 +- 3h/4) / 4
+	RadiationSimulation::RectangleSourceShape shape(glm::vec2(0.02f, 0.02f), 1.f, glm::vec2(0.f, 0.15f));
+	const RadiationSimulation::UniformRandom uniform = [] { return G4UniformRand(); };
+	const int n = 400000;
+	int positive_y = 0, positive_x = 0, top = 0, bottom = 0;
+	for (int i = 0; i < n; i++) {
+		const glm::vec3 d = shape.drawRayDirection(uniform);
+		const float v = d.y / -d.z / 0.02f;
+		positive_y += v > 0.f;
+		positive_x += d.x > 0.f;
+		top += v > 0.25f;
+		bottom += v < -0.25f;
+	}
+	EXPECT_NEAR(positive_y / double(n), 0.5 + 0.15 / 4.0, 0.004);
+	EXPECT_NEAR(positive_x / double(n), 0.5, 0.004);
+	EXPECT_NEAR(top / double(n), (1.0 + 0.75 * 0.15) / 4.0, 0.004);
+	EXPECT_NEAR(bottom / double(n), (1.0 - 0.75 * 0.15) / 4.0, 0.004);
+	EXPECT_THROW(RadiationSimulation::RectangleSourceShape(glm::vec2(0.1f), 1.f, glm::vec2(0.6f, 0.5f)), std::invalid_argument);
+}

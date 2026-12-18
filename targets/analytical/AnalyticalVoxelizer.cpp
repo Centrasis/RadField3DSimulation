@@ -14,7 +14,7 @@ float AnalyticalVoxelizer::material_density(const std::string& name)
 {
     // (prefix, g/cm^3); first matching prefix wins. Mirrors the analytical Python reference.
     // The custom materials carry the densities of Geant4::MaterialSolver::init_custom_materials.
-    static const std::array<std::pair<const char*, float>, 13> table = {{
+    static const std::array<std::pair<const char*, float>, 15> table = {{
         {"G4_TISSUE_SOFT", 1.00f},
         {"G4_LUNG",        0.26f},
         {"G4_BONE",        1.85f},
@@ -28,6 +28,8 @@ float AnalyticalVoxelizer::material_density(const std::string& name)
         {"Polyamide",      1.14f},
         {"ThoraticSpongiosa", 1.074f},
         {"CArm_AlPolymer", 0.51f},
+        {"CArm_AlPolymer_PC45", 0.85f},
+        {"CArm_AlPolymer_PC100", 1.40f},
     }};
     for (const auto& [prefix, rho] : table)
         if (name.rfind(prefix, 0) == 0)

@@ -228,12 +228,15 @@ glm::vec3 RadiationSimulation::ConeSourceShape::drawRayDirection(const UniformRa
 	);
 }
 
-RadiationSimulation::RectangleSourceShape::RectangleSourceShape(const glm::vec2& size, float distance)
+RadiationSimulation::RectangleSourceShape::RectangleSourceShape(const glm::vec2& size, float distance, const glm::vec2& heel)
 	: size(size),
-	  distance(distance)
+	  distance(distance),
+	  heel(heel)
 {
 	if (!(distance > 0.f))
 		throw std::invalid_argument("The distance of a rectangle source's field size must be positive.");
+	if (!(std::abs(heel.x) + std::abs(heel.y) < 1.f))
+		throw std::invalid_argument("The heel gradients of a rectangle source must satisfy |x| + |y| < 1.");
 }
 
 glm::vec3 RadiationSimulation::RectangleSourceShape::drawRayDirection(const UniformRandom& uniform)
@@ -241,13 +244,18 @@ glm::vec3 RadiationSimulation::RectangleSourceShape::drawRayDirection(const Unif
 	// A point source behind a rectangular collimator: uniform per solid angle inside the pyramid through the rectangle.
 	// Such a source puts cos³θ photons per area onto the flat rectangle, so a uniform point on it is kept with that
 	// probability.
+	// The heel gradient is kept the same way, normalised by its largest value 1 + |heel.x| + |heel.y|.
 	const double distance = static_cast<double>(this->distance);
+	const double heel_max = 1.0 + std::abs(static_cast<double>(this->heel.x)) + std::abs(static_cast<double>(this->heel.y));
 	while (true) {
-		const double x = (uniform() - 0.5) * static_cast<double>(this->size.x);
-		const double y = (uniform() - 0.5) * static_cast<double>(this->size.y);
+		const double u = uniform() - 0.5;
+		const double v = uniform() - 0.5;
+		const double x = u * static_cast<double>(this->size.x);
+		const double y = v * static_cast<double>(this->size.y);
 		const double length = std::sqrt(x * x + y * y + distance * distance);
 		const double cos_theta = distance / length;
-		if (uniform() < cos_theta * cos_theta * cos_theta)
+		const double heel_weight = (1.0 + 2.0 * (u * static_cast<double>(this->heel.x) + v * static_cast<double>(this->heel.y))) / heel_max;
+		if (uniform() < cos_theta * cos_theta * cos_theta * heel_weight)
 			return glm::vec3(static_cast<float>(x / length), static_cast<float>(y / length), static_cast<float>(-cos_theta));
 	}
 }
